@@ -31,6 +31,7 @@
 #include "Settings.h"
 #include "History.h"
 #include "LSUtils.h"
+#include "LiveToasts.h"
 
 #define NUM_DISPLAYS 2
 
@@ -154,6 +155,10 @@ private:
 
     std::queue<notiMsgItem*> notiMsgQueue;
     std::queue<pbnjson::JValue> toastMsgQueue;
+
+    //! The toasts on screen, for a shell that subscribes again (LiveToasts).
+    LiveToasts m_liveToasts;
+    void replayLiveToasts(LSHandle *lshandle, LSMessage *msg);
 
     //! How many messages may wait for a UI that has not subscribed yet.
     static const size_t kMaxQueuedMessages = 256;
