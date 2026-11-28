@@ -278,6 +278,10 @@ bool NotificationService::cb_getNotification(LSHandle* lshandle, LSMessage *msg,
 	if(success && subscribeUI)
 	{
             json.put("subscribed", true);
+            // Before the toasts that waited for it, which are newer.
+            if (subscribed && LSMessageGetMethod(msg) &&
+                std::string(LSMessageGetMethod(msg)) == "getToastNotification")
+                NotificationService::instance()->replayLiveToasts(lshandle, msg);
             Utils::async([=] { UiStatus::instance().enable(UiStatus::ENABLE_UI); });
             NotificationService::instance()->setUIEnabled(true);
 	        NotificationService::instance()->processNotiMsgQueue();
@@ -1696,6 +1700,10 @@ bool NotificationService::postToastNotification(pbnjson::JValue toastNotificatio
     LSErrorSafe lserror;
     std::string toastPayload;
 
+    // A close counts whether or not it reaches a shell now: one that is
+    // silenced or not there yet must not get the toast back later.
+    m_liveToasts.action(toastNotificationPayload);
+
     //Save the message
     if (persistentMsg)
     {
@@ -1740,7 +1748,32 @@ bool NotificationService::postToastNotification(pbnjson::JValue toastNotificatio
         return false;
     }
 
+    // On screen now; a stale or silenced toast never was.
+    m_liveToasts.posted(toastNotificationPayload);
+
     return true;
+}
+
+/*
+ * A shell that subscribes - after a restart, most often - gets the toasts
+ * that were on screen when the last one went, as if they had just been
+ * posted, but marked "replayed": they go back in its list without a banner
+ * or a sound. To this subscriber only: the others still have them.
+ */
+void NotificationService::replayLiveToasts(LSHandle *lshandle, LSMessage *msg)
+{
+    for (const pbnjson::JValue &toast : m_liveToasts.replay(static_cast<int64_t>(time(NULL))))
+    {
+        LSErrorSafe lserror;
+        std::string payload = pbnjson::JGenerator::serialize(toast, pbnjson::JSchemaFragment("{}"));
+        if (!LSMessageReply(lshandle, msg, payload.c_str(), &lserror))
+        {
+            LOG_WARNING(MSGID_NOTIFY_NOTPOST, 1, PMLOGKS("REASON", "replay"),
+                        "Could not hand a toast to a new subscriber: %s",
+                        lserror.message ? lserror.message : "");
+            return;
+        }
+    }
 }
 
 bool NotificationService::postToastCountNotification(pbnjson::JValue toastCountPayload, bool staleMsg, bool persistentMsg, std::string &errorText)
